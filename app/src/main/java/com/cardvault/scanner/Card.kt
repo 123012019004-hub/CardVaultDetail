@@ -1,5 +1,5 @@
 package com.cardvault.scanner
-data class Card(val id: Long = 0, val fields: List<String> = List(10) { "" }, val raw: String = "", val created: Long = System.currentTimeMillis()) {
+data class Card(val id: Long = 0, val fields: List<String> = List(10) { "" }, val raw: String = "", val created: Long = System.currentTimeMillis(), val photo: String = "") {
  companion object {
  val labels = listOf("Name","Designation","Company","Mobile","Email","Website","Address","City","State","PIN Code")
  val keys = listOf("name","designation","company","mobile","email","website","address","city","state","pin")
