@@ -19,6 +19,50 @@ object CardParser {
  private fun locate(s:String, choices:List<String>) = choices.sortedByDescending{it.length}.firstOrNull{Regex("\\b"+Regex.escape(it)+"\\b",RegexOption.IGNORE_CASE).containsMatchIn(s)}.orEmpty()
  private fun label(line:String,names:String) = Regex("^(?:"+names+")\\s*[:–-]\\s*(.+)$",RegexOption.IGNORE_CASE).find(line)?.groupValues?.get(1)?.trim()
  private fun labeled(lines:List<String>,names:String) = lines.firstNotNullOfOrNull{label(it,names)}.orEmpty()
+
+ // Accept initials at either end, including OCR text without a space after a dot.
+ private val initialToken=Regex("""\p{L}\.?""")
+ private val personToken=Regex("""\p{L}[\p{L}\p{M}]*(?:[-'’]\p{L}[\p{L}\p{M}]*)*""")
+ private val honorific=Regex("""^(?:Mr|Mrs|Ms|Miss|Dr|Prof|Shri|Smt)\.?\s+""",RegexOption.IGNORE_CASE)
+ private val nonPerson=Regex("""\b(sales|marketing|support|office|contact|customer|service|business|quality|welcome|since|india|www|tel|fax|mobile|email|website|phone|address|department|division|team|products|manufacturing|distributor|dealer|supplier)\b""",RegexOption.IGNORE_CASE)
+ private fun normalizeName(value:String):String {
+ val trimmed=value.trim().replace(honorific,"")
+ return trimmed.replace(Regex("""(?<=\b\p{L})\.(?=\p{L})"""),". ")
+     .replace(Regex("""\s+""")," ").trim()
+ }
+ private fun plausibleName(value:String):Boolean {
+ val parts=normalizeName(value).split(" ").filter{it.isNotBlank()}
+ return parts.size in 1..7 && parts.all{initialToken.matches(it)||personToken.matches(it)} &&
+     parts.any{personToken.matches(it)&&it.count(Char::isLetter)>=2} &&
+     !nonPerson.containsMatchIn(value)
+ }
+ private fun chooseName(clean:List<String>,lines:List<String>,designation:String,company:String,emails:String):String {
+ val explicit=labeled(lines,"(?:full\\s+)?name|contact\\s+person")
+ if(explicit.isNotBlank())return normalizeName(explicit)
+ val roleIndex=lines.indexOf(designation)
+ val locals=emails.split(";").map{it.trim().substringBefore('@').lowercase().replace(Regex("[^a-z]"),"")}
+ return clean.filter{it!=designation&&it!=company&&!role.containsMatchIn(it)&&!firm.containsMatchIn(it)&&plausibleName(it)}
+     .mapIndexed{index,value->
+       val normalized=normalizeName(value)
+       val parts=normalized.split(" ")
+       val full=parts.filter{it.count(Char::isLetter)>=2}
+       val initials=parts.filter{initialToken.matches(it)}
+       var score=if(parts.size>=2) 25 else 3
+       if(initials.isNotEmpty())score+=35
+       if(initials.any{it.endsWith(".")})score+=8
+       if(honorific.containsMatchIn(value))score+=12
+       val pos=lines.indexOf(value)
+       if(roleIndex>=0&&pos>=0){
+         if(pos==roleIndex-1)score+=35
+         else if(pos==roleIndex+1)score+=18
+       }
+       if(full.any{word->val token=word.lowercase().replace(Regex("[^a-z]"),"");token.length>=3&&locals.any{it.contains(token)}})score+=28
+       if(parts.size>4)score-=10
+       score-=index.coerceAtMost(10)
+       normalized to score
+     }.maxByOrNull{it.second}?.first.orEmpty()
+ }
+
  fun parse(raw:String):Card {
  val lines=raw.lines().map{it.trim()}.filter{it.isNotBlank()}
  val emails=email.findAll(raw).map{it.value}.distinct().joinToString("; ")
@@ -30,7 +74,7 @@ object CardParser {
  val clean=lines.filter{it !in locations && !email.containsMatchIn(it)&&!web.containsMatchIn(it)&&!phone.containsMatchIn(it)&&!Regex("^(tel|mob|mobile|fax|phone|email|website|contact)\\b",RegexOption.IGNORE_CASE).containsMatchIn(it)}
  val designation=labeled(lines,"designation|title|position").ifBlank{clean.firstOrNull{role.containsMatchIn(it)}.orEmpty()}
  val company=labeled(lines,"company|organization|organisation").ifBlank{clean.firstOrNull{it!=designation&&firm.containsMatchIn(it)}.orEmpty()}
- val name=labeled(lines,"name").ifBlank{clean.firstOrNull{it!=designation&&it!=company&&!role.containsMatchIn(it)&&!firm.containsMatchIn(it)&&it.count(Char::isLetter)>=3&&it.none(Char::isDigit)&&it.split(Regex("\\s+")).size in 2..5}.orEmpty()}
+ val name=chooseName(clean,lines,designation,company,emails)
  return Card(fields=listOf(name,designation,company,phones,emails,sites,address,labeled(lines,"city").ifBlank{locate(address,cities)},labeled(lines,"state").ifBlank{locate(address,states)},labeled(lines,"pin(?: code)?|postal code").ifBlank{pin.findAll(address).lastOrNull()?.value.orEmpty()}),raw=raw)
  }
 }
