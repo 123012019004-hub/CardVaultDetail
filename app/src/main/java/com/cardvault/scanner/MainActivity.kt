@@ -4,6 +4,14 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.content.ClipData
 import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.view.Gravity
+import android.view.View
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import android.net.Uri
 import android.os.Bundle
 import android.widget.*
@@ -18,7 +26,13 @@ import java.io.File
 class MainActivity:ComponentActivity(){
  private lateinit var db:CardDb
  private lateinit var body:LinearLayout
- private val teal=Color.rgb(8,126,114)
+ private val teal=Color.rgb(15,118,110)
+ private val ink=Color.rgb(20,43,48)
+ private val muted=Color.rgb(83,108,113)
+ private val surface=Color.rgb(240,246,246)
+ private val white=Color.WHITE
+ private val pale=Color.rgb(220,244,239)
+ private val line=Color.rgb(211,227,227)
  private val mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
  private val ocr by lazy{TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)}
  private var cameraUri:Uri?=null
@@ -39,26 +53,87 @@ class MainActivity:ComponentActivity(){
  }
  override fun onSaveInstanceState(outState:Bundle){super.onSaveInstanceState(outState);outState.putString("uri",cameraUri?.toString());outState.putString("path",cameraPath)}
  private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
- private fun screen(title:String){
- val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(48),dp(16),dp(24));setBackgroundColor(Color.rgb(244,247,246))}
- root.addView(TextView(this).apply{text="CARDVAULT";textSize=16f;setTextColor(teal)})
- root.addView(TextView(this).apply{text=title;textSize=28f;setTextColor(Color.BLACK);setPadding(0,dp(8),0,dp(16))})
- val nav=LinearLayout(this)
- listOf("Scan" to {home()},"Contacts" to {contacts()},"Excel" to {excel()}).forEach{(label,action)->nav.addView(Button(this).apply{text=label;setOnClickListener{action()}},LinearLayout.LayoutParams(0,-2,1f))}
- root.addView(nav)
- val scroll=ScrollView(this);body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(0,dp(12),0,dp(12))};scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));setContentView(root)
+ private fun rounded(color:Int,r:Int=20,stroke:Int?=null)=GradientDrawable().apply{setColor(color);cornerRadius=dp(r).toFloat();stroke?.let{setStroke(dp(1),it)}}
+ private fun ripple(color:Int,r:Int=16)=RippleDrawable(ColorStateList.valueOf(0x220F766E),rounded(color,r),rounded(Color.WHITE,r))
+ private fun text(value:String,size:Float=16f,color:Int=ink,bold:Boolean=false)=TextView(this).apply{
+ text=value;textSize=size;setTextColor(color);if(bold)typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)
  }
- private fun label(s:String){body.addView(TextView(this).apply{text=s;textSize=16f;setTextColor(Color.DKGRAY);setPadding(0,dp(8),0,dp(8))})}
- private fun button(s:String,action:()->Unit){body.addView(Button(this).apply{text=s;isAllCaps=false;setTextColor(Color.WHITE);setBackgroundTintList(android.content.res.ColorStateList.valueOf(teal));setOnClickListener{action()}})}
- private fun home(){screen("Scan a visiting card");label("${db.all().size} saved contacts • stored locally");label("Capture a clear card or select an image. Review extracted fields before saving.");button("Open camera"){try{val f=File.createTempFile("card_",".jpg",File(cacheDir,"camera").apply{mkdirs()});cameraPath=f.absolutePath;cameraUri=FileProvider.getUriForFile(this,"$packageName.files",f);camera.launch(cameraUri!!)}catch(e:Exception){toast(e.message.orEmpty())}};button("Import from gallery"){gallery.launch("image/*")};button("Enter manually"){verify(Card())}}
- private fun scan(uri:Uri,path:String?=null){screen("Reading card");label("Recognizing text on your device…");try{ocr.process(InputImage.fromFilePath(this,uri)).addOnSuccessListener{if(!isDestroyed)verify(CardParser.parse(it.text))}.addOnFailureListener{if(!isDestroyed){home();toast("OCR failed: "+it.message)}}.addOnCompleteListener{path?.let{File(it).delete()}}}catch(e:Exception){path?.let{File(it).delete()};home();toast(e.message.orEmpty())}}
- private fun verify(card:Card){screen("Verify contact");label("Correct any missing or inaccurate OCR fields.");val inputs=Card.labels.mapIndexed{i,s->label(s);EditText(this).apply{setText(card.fields[i]);hint=s;setSingleLine(i!=6);body.addView(this)}};button("Save contact & update Excel"){val updated=card.copy(fields=inputs.map{it.text.toString().trim()});if(updated.fields.all{it.isBlank()})toast("Enter at least one detail")else{val duplicate=db.all().any{it.id!=card.id&&((updated.fields[4].isNotBlank()&&it.fields[4].equals(updated.fields[4],true))||(updated.fields[3].isNotBlank()&&it.fields[3]==updated.fields[3]))};if(duplicate)AlertDialog.Builder(this).setTitle("Possible duplicate").setMessage("Save anyway?").setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->persist(updated)}.show()else persist(updated)}};if(card.raw.isNotBlank())button("View original OCR text"){AlertDialog.Builder(this).setMessage(card.raw).setPositiveButton("Close",null).show()}}
+ private fun add(parent:LinearLayout,view:View,top:Int=0,bottom:Int=0){
+ parent.addView(view,LinearLayout.LayoutParams(-1,-2).apply{topMargin=dp(top);bottomMargin=dp(bottom)})
+ }
+ private fun panel(parent:LinearLayout,color:Int=white):LinearLayout{
+ val p=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;background=rounded(color,24);setPadding(dp(18),dp(18),dp(18),dp(18))}
+ add(parent,p,8,8);return p
+ }
+ private fun action(parent:LinearLayout,title:String,primary:Boolean=true,run:()->Unit){
+ val v=Button(this).apply{isAllCaps=false;text=title;textSize=15f;typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL);setTextColor(if(primary)white else teal);background=ripple(if(primary)teal else pale);minHeight=dp(52);setPadding(dp(16),dp(12),dp(16),dp(12));setOnClickListener{run()};stateListAnimator=null}
+ add(parent,v,6,6)
+ }
+ private fun screen(title:String,tab:Int=0){
+ val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(surface)}
+ ViewCompat.setOnApplyWindowInsetsListener(root){v,insets->val bars=insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.ime());v.setPadding(0,bars.top,0,bars.bottom);insets}
+ val header=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(22),dp(14),dp(22),dp(10))}
+ add(header,text("CARDVAULT  /  DIGITAL CONTACTS",12f,teal,true))
+ add(header,text(title,30f,ink,true),8)
+ root.addView(header)
+ val scroll=ScrollView(this).apply{isFillViewport=true;clipToPadding=false}
+ body=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(4),dp(20),dp(20))}
+ scroll.addView(body);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+ val nav=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;setBackgroundColor(white);setPadding(dp(10),dp(10),dp(10),dp(10))}
+ listOf("Scan" to {home()},"Contacts" to {contacts()},"Excel" to {excel()}).forEachIndexed{i,(title,run)->
+ val b=Button(this).apply{text=listOf("▣  ","●  ","▤  ")[i]+title;isAllCaps=false;textSize=13f;setTextColor(if(i==tab)teal else muted);background=ripple(if(i==tab)pale else white);minHeight=dp(52);stateListAnimator=null;setOnClickListener{run()}}
+ nav.addView(b,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(3);marginEnd=dp(3)})
+ }
+ root.addView(nav);setContentView(root);ViewCompat.requestApplyInsets(root)
+ }
+ private fun label(s:String){add(body,text(s,15f,muted),8,6)}
+ private fun button(s:String,run:()->Unit){action(body,s,true,run)}
+ private fun launchCamera(){
+ try{val f=File.createTempFile("card_",".jpg",File(cacheDir,"camera").apply{mkdirs()});cameraPath=f.absolutePath;cameraUri=FileProvider.getUriForFile(this,"$packageName.files",f);camera.launch(cameraUri!!)}catch(e:Exception){toast(e.message.orEmpty())}
+ }
+ private fun home(){
+ screen("Your card scanner")
+ val hero=panel(body);hero.background=GradientDrawable(GradientDrawable.Orientation.TL_BR,intArrayOf(0xFF103D46.toInt(),0xFF0F766E.toInt())).apply{cornerRadius=dp(26).toFloat()}
+ add(hero,text("SMART SCAN  •  OFFLINE OCR",12f,0xFFB5F5DF.toInt(),true))
+ add(hero,text("From paper to\npossibilities.",29f,white,true),10)
+ add(hero,text("Turn a business card into a saved contact in seconds.",15f,0xFFD7F2EC.toInt()),8,12)
+ val stats=panel(body);add(stats,text(db.all().size.toString(),34f,teal,true));add(stats,text("Saved contacts  •  Private on this device",14f,muted),4)
+ add(body,text("Add a contact",20f,ink,true),12,4)
+ val tools=panel(body);action(tools,"▣   Scan with camera"){launchCamera()};action(tools,"Import from gallery",false){gallery.launch("image/*")};action(tools,"Enter details manually",false){verify(Card())}
+ val tip=panel(body,pale);add(tip,text("Quick tip",16f,teal,true));add(tip,text("Use good lighting and keep all four edges of the card visible. Verify the extracted details before saving.",14f,ink),6)
+ }
+ private fun scan(uri:Uri,path:String?=null){screen("Reading card");val loading=panel(body);add(loading,ProgressBar(this));add(loading,text("Recognizing text securely on your device…",16f,muted),12);try{ocr.process(InputImage.fromFilePath(this,uri)).addOnSuccessListener{if(!isDestroyed)verify(CardParser.parse(it.text))}.addOnFailureListener{if(!isDestroyed){home();toast("OCR failed: "+it.message)}}.addOnCompleteListener{path?.let{File(it).delete()}}}catch(e:Exception){path?.let{File(it).delete()};home();toast(e.message.orEmpty())}}
+ private fun verify(card:Card){screen("Verify contact");val note=panel(body,pale);add(note,text("REVIEW BEFORE SAVING",12f,teal,true));add(note,text("Correct any missing or inaccurate OCR fields.",15f,ink),6)
+ val form=panel(body);val inputs=Card.labels.mapIndexed{i,s->
+ add(form,text(s,13f,ink,true),12,4)
+ EditText(this).apply{setText(card.fields[i]);hint=s;setSingleLine(i!=6);setTextColor(ink);setHintTextColor(muted);textSize=16f;background=rounded(surface,12,line);setPadding(dp(14),dp(12),dp(14),dp(12));minHeight=dp(52);add(form,this,0,4)}
+ };button("Save contact & update Excel"){val updated=card.copy(fields=inputs.map{it.text.toString().trim()});if(updated.fields.all{it.isBlank()})toast("Enter at least one detail")else{val duplicate=db.all().any{it.id!=card.id&&((updated.fields[4].isNotBlank()&&it.fields[4].equals(updated.fields[4],true))||(updated.fields[3].isNotBlank()&&it.fields[3]==updated.fields[3]))};if(duplicate)AlertDialog.Builder(this).setTitle("Possible duplicate").setMessage("Save anyway?").setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->persist(updated)}.show()else persist(updated)}};if(card.raw.isNotBlank())button("View original OCR text"){AlertDialog.Builder(this).setMessage(card.raw).setPositiveButton("Close",null).show()}}
  private fun persist(card:Card){try{db.save(card);val ok=refresh();contacts();toast(if(ok)"Saved and Excel updated" else "Saved; Excel update failed. Export again.")}catch(e:Exception){toast(e.message.orEmpty())}}
  private fun refresh():Boolean{val tmp=File(filesDir,"visiting_cards.tmp");return try{tmp.outputStream().use{ExcelWriter.write(it,db.all().reversed())};check(tmp.renameTo(File(filesDir,"visiting_cards.xlsx")));true}catch(e:Exception){tmp.delete();false}}
- private fun contacts(){screen("Saved contacts");val search=EditText(this).apply{hint="Search name, company or phone";setSingleLine()};body.addView(search);val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};body.addView(list);val all=db.all()
- fun render(q:String){list.removeAllViews();val filtered=all.filter{c->c.fields.any{it.contains(q,true)}};list.addView(TextView(this).apply{text="${filtered.size} contacts"});filtered.forEach{c->list.addView(TextView(this).apply{text=c.fields.filter{it.isNotBlank()}.joinToString("\n");textSize=16f;setPadding(0,dp(16),0,dp(4))});list.addView(Button(this).apply{text="Edit";setOnClickListener{verify(c)}});list.addView(Button(this).apply{text="Delete";setOnClickListener{AlertDialog.Builder(this@MainActivity).setTitle("Delete contact?").setNegativeButton("Cancel",null).setPositiveButton("Delete"){_,_->db.delete(c.id);refresh();contacts()}.show()}})}}
+ private fun contacts(){
+ screen("Your contacts",1)
+ val search=EditText(this).apply{hint="Search name, company or phone";setSingleLine();textSize=15f;setTextColor(ink);setHintTextColor(muted);background=rounded(white,18,line);setPadding(dp(16),dp(14),dp(16),dp(14))}
+ add(body,search,8,8)
+ val list=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL};add(body,list);val all=db.all()
+ fun render(q:String){
+ list.removeAllViews();val filtered=all.filter{c->c.fields.any{it.contains(q,true)}}
+ add(list,text("${filtered.size} contacts",14f,muted,true),8,4)
+ if(filtered.isEmpty()){val p=panel(list);add(p,text("No contacts found",20f,ink,true));add(p,text("Scan a new card or try a different search.",15f,muted),8);action(p,"Scan a card"){home()}}
+ filtered.forEach{c->
+ val p=panel(list);val name=c.fields[0].ifBlank{c.fields[2].ifBlank{"Unnamed contact"}}
+ val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+ val avatar=text(name.take(1).uppercase(),24f,teal,true).apply{gravity=Gravity.CENTER;background=rounded(pale,24)}
+ row.addView(avatar,LinearLayout.LayoutParams(dp(48),dp(48)))
+ val titles=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),0,0,0)}
+ add(titles,text(name,19f,ink,true));add(titles,text(listOf(c.fields[1],c.fields[2]).filter{it.isNotBlank()}.joinToString(" • "),14f,muted),4)
+ row.addView(titles,LinearLayout.LayoutParams(0,-2,1f));add(p,row)
+ listOf(3,4,5,6,7,8,9).forEach{i->if(c.fields[i].isNotBlank())add(p,text(Card.labels[i]+"  ·  "+c.fields[i],14f,muted),7)}
+ action(p,"Edit details",false){verify(c)}
+ action(p,"Delete contact",false){AlertDialog.Builder(this).setTitle("Delete contact?").setNegativeButton("Cancel",null).setPositiveButton("Delete"){_,_->db.delete(c.id);refresh();contacts()}.show()}
+ }
+ }
  search.addTextChangedListener(object:android.text.TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){render(s.toString())};override fun afterTextChanged(s:android.text.Editable?){} });render("")
  }
- private fun excel(){screen("Excel workspace");label("${db.all().size} records • all ten contact fields");button("Download Excel"){export.launch("Visiting_Cards.xlsx")};button("Share Excel"){try{val f=File(File(cacheDir,"exports").apply{mkdirs()},"Visiting_Cards.xlsx");f.outputStream().use{ExcelWriter.write(it,db.all().reversed())};val uri=FileProvider.getUriForFile(this,"$packageName.files",f);startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type=mime;putExtra(Intent.EXTRA_STREAM,uri);clipData=ClipData.newRawUri("Excel",uri);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"Share Excel"))}catch(e:Exception){toast(e.message.orEmpty())}};label("The internal Excel copy updates on save or delete. Exported copies are snapshots.")}
+ private fun excel(){screen("Excel workspace",2);val summary=panel(body,pale);add(summary,text("XLSX  /  SPREADSHEET",12f,teal,true));add(summary,text("${db.all().size} saved records",28f,ink,true),8);add(summary,text("10 columns • Microsoft Excel compatible",14f,muted),6);button("Download Excel"){export.launch("Visiting_Cards.xlsx")};button("Share Excel"){try{val f=File(File(cacheDir,"exports").apply{mkdirs()},"Visiting_Cards.xlsx");f.outputStream().use{ExcelWriter.write(it,db.all().reversed())};val uri=FileProvider.getUriForFile(this,"$packageName.files",f);startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type=mime;putExtra(Intent.EXTRA_STREAM,uri);clipData=ClipData.newRawUri("Excel",uri);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"Share Excel"))}catch(e:Exception){toast(e.message.orEmpty())}};label("The internal Excel copy updates on save or delete. Exported copies are snapshots.")}
  private fun toast(s:String){Toast.makeText(this,s,Toast.LENGTH_LONG).show()}
 }
